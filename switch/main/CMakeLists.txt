@@ -3,6 +3,11 @@ idf_component_register(
         "main.c"
         "app_ble.c"
         "app_sw.c"
-    INCLUDE_DIRS "."
-    REQUIRES ble led nvs_flash
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        driver
+        esp_event
+        nvs_flash
+        bt
 )
