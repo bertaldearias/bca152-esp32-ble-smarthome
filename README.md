@@ -18,8 +18,9 @@ Each folder is its own PlatformIO project. Always run `cd gateway`, `cd sensor`,
 3. [FreeRTOS](#2-freertos)
 4. [Firmware CI/CD](#3-firmware-cicd)
 5. [Design and Development of ES/IoT](#4-design-and-development-of-esiot)
-6. [Repository Structure](#repository-structure)
-7. [Results](#results)
+6. [Problems Solved](#problems-solved)
+7. [Repository Structure](#repository-structure)
+8. [Results](#results)
 
 ---
 
@@ -39,7 +40,7 @@ Each folder is its own PlatformIO project. Always run `cd gateway`, `cd sensor`,
 | Switch (ESP32-S3) | Attention LED | GPIO 5 |
 | Switch (ESP32-S3) | Status LED (mirrors the relay) | GPIO 6 |
 
-The attention LED turns on only while a node is being provisioned, so the user can see which board the nRF Mesh app is connected to. The LDR module runs on 3.3V and the relay module on 5V.
+The attention LED turns on only while a node is being provisioned, so the user can see which board the nRF Mesh app is connected to. Its pin is set by `ATTN_LED_PIN` in `common/led/app_ledattn.h`, and the sensor and switch override it with `-DATTN_LED_PIN=...` in their `platformio.ini`. The LDR module runs on 3.3V and the relay module on 5V.
 
 ### BLE mesh models
 | Node | Models |
@@ -91,6 +92,8 @@ Windows PowerShell:
 
 The sensor and the switch are flashed the same way from their own folders (no Wi-Fi variables needed). Replace `COMx` with the port from `pio device list`.
 
+All three nodes use `platform = espressif32@6.5.0` (ESP-IDF 5.1.2) and a `sdkconfig.defaults` or `sdkconfig.<env>` file with the Bluetooth and BLE mesh settings.
+
 ### Test scenarios
 | # | Test | Expected result |
 |---|------|-----------------|
@@ -132,7 +135,7 @@ When Wi-Fi gets an IP address, `wifi_connected()` starts the web server. If Wi-F
 | 2 | `appled_init()` | Sets up the attention LED |
 | 3 | `init_ble(cbs)` | Starts BLE mesh with the Generic OnOff Server |
 
-LDR reading: GPIO 1 is read with `gpio_get_level()`. `DARK_LEVEL` is 1, so HIGH = dark and LOW = light.
+LDR reading: GPIO 1 is read with `gpio_get_level()`. `DARK_LEVEL` is 1, so HIGH = dark and LOW = light (tested on the real module).
 
 ### Switch: `app_main()` flow
 | Step | Code | What it does |
@@ -222,6 +225,14 @@ CI/CD automatically checks every change pushed to GitHub.
 
       pio check
 
+- Static analysis results (Google Drive):
+
+| Node | Result |
+|------|--------|
+| Gateway | [Static analysis output](https://drive.google.com/file/d/1A0MnOyZEqek-9hr4ZDMSx70MNRawK7vF/view?usp=drive_link) |
+| Light Sensor | [Static analysis output](https://drive.google.com/file/d/1mEbayYKoPf-KIfR0PnttmJ-WovT-YsH3/view?usp=drive_link) |
+| Switch | [Static analysis output](https://drive.google.com/file/d/1O6CCLGX1a9umY3Q4KkgCmhk7---iJX7b/view?usp=drive_link) |
+
 ### Build Check (CI)
 - A GitHub Actions workflow can run the build, test, and check on every push, so broken firmware is caught before it reaches the board.
 - Basic pipeline: **push -> `pio run` (build) -> `pio test` -> `pio check`**.
@@ -246,7 +257,26 @@ Development flow used:
 3. Write the firmware (ESP-IDF through PlatformIO), with shared code in `common/`.
 4. Provision and configure the nodes with nRF Mesh.
 5. Test the four scenarios in "How the System Works".
-6. Document (this README).
+6. Run static analysis (`pio check`) on each node.
+7. Document (this README).
+
+---
+
+## Problems Solved
+| Problem | Cause | Fix |
+|---------|-------|-----|
+| Sensor could not be provisioned (`starting scan failed`) | Missing Bluetooth and BLE mesh settings for the ESP32-S3 | Added `sdkconfig.defaults` with Bluedroid, BLE mesh node, PB-ADV, PB-GATT, and BLE 4.2 features |
+| Gateway build lost its Bluetooth settings | The generated `sdkconfig` was regenerated without them | Restored the old `sdkconfig.esp32dev`, enabled `BLE_MESH_SETTINGS`, and pinned the platform to `espressif32@6.5.0` |
+| Switch used the wrong board | `platformio.ini` was set to `esp32dev` | Changed to `esp32-s3-devkitc-1` and added `sdkconfig.defaults` |
+| Build error: `esp_driver_gpio` not found | ESP-IDF 5.1.2 has no `esp_driver_gpio` component | Changed `common/led/CMakeLists.txt` to require `driver` |
+| Switch showed only 3 models in nRF Mesh | The Generic OnOff Client was missing | Added the client model and `generic_client_cb()` in `switch/main/app_ble.c` |
+| Switch always received OFF | The callback read the server state before it was updated | Read the value from the message (`param->value.set.onoff.onoff`) |
+| Attention LED pin ignored the build flag | `#define ATTN_LED_PIN 19` overrode `-DATTN_LED_PIN` (GPIO 19 is also a USB pin on the ESP32-S3) | Wrapped the define in `#ifndef ATTN_LED_PIN` |
+| Garbage characters in the serial monitor | Wrong baud rate | Used `--baud 115200` |
+| Provisioning lost after reset | `BLE_MESH_SETTINGS` was off | Enabled `CONFIG_BLE_MESH_SETTINGS=y` |
+| Relay module did not work from the 3.3V pin | The relay module needs 5V | Powered the relay module from 5V (the green signal LED on the module confirms the GPIO signal) |
+| Hard to see the effect of the web page and LDR | The relay is hard to observe | Added a status LED (GPIO 6) that mirrors the relay |
+| Red errors in VS Code (`cannot open source file esp_ble_mesh_defs.h`) | The IntelliSense editor does not know the ESP-IDF include paths when the root folder is opened. This is not a build error | Build with `pio run` inside each node folder, and generate `compile_commands.json` with `pio run -t compiledb` |
 
 ---
 
@@ -265,4 +295,5 @@ Development flow used:
 - The gateway connects to Wi-Fi and serves the web page.
 - Web page ON/OFF reaches the switch over BLE mesh, and the relay and status LED follow.
 - The light sensor controls the switch: dark turns the relay and status LED ON, light turns them OFF.
+- Static analysis (`pio check`) was run on the gateway, sensor, and switch. The outputs are linked in the "Static Code Analysis" section.
 - The behavior is explained step by step in the "How the System Works" section.
